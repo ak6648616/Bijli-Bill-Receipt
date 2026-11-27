@@ -1,0 +1,733 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Bill Payment & Thermal Receipt Generator</title>
+    <!-- Include PDF.js for parsing uploaded PDFs -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
+    <style>
+        /* Thermal Printer Strict Single-Page Fix with 3mm all-around padding/margins */
+        @page {
+            size: 80mm auto;
+            margin: 0mm;
+        }
+
+        body {
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            background-color: #f0f4f1;
+            margin: 0;
+            padding: 10px;
+            display: flex;
+            justify-content: center;
+            align-items: flex-start;
+            min-height: 100vh;
+            box-sizing: border-box;
+        }
+
+        .container {
+            display: flex;
+            gap: 20px;
+            max-width: 1050px;
+            width: 100%;
+            background: #fff;
+            padding: 20px;
+            border-radius: 12px;
+            box-shadow: 0 6px 15px rgba(0, 51, 0, 0.15);
+            border-top: 6px solid #005a36;
+        }
+
+        .control-panel {
+            flex: 1.2;
+            display: flex;
+            flex-direction: column;
+            gap: 10px;
+        }
+
+        .control-panel h2 {
+            margin: 0 0 8px 0;
+            font-size: 16px;
+            color: #005a36;
+            border-bottom: 2px solid #e0e0e0;
+            padding-bottom: 6px;
+        }
+
+        .upload-box {
+            border: 2px dashed #005a36;
+            padding: 10px;
+            text-align: center;
+            border-radius: 6px;
+            background: #f9fbf9;
+        }
+
+        .form-row {
+            display: flex;
+            gap: 8px;
+        }
+
+        .form-group {
+            flex: 1;
+            display: flex;
+            flex-direction: column;
+            gap: 3px;
+        }
+
+        .form-group label {
+            font-size: 11px;
+            font-weight: bold;
+            color: #005a36;
+        }
+
+        .form-group input {
+            padding: 6px;
+            font-size: 12px;
+            border: 1px solid #ccc;
+            border-radius: 4px;
+            outline: none;
+            transition: border-color 0.3s;
+        }
+
+        .form-group input:focus {
+            border-color: #005a36;
+        }
+
+        .radio-group {
+            display: flex;
+            gap: 10px;
+            background: #f9fbf9;
+            padding: 6px 8px;
+            border: 1px solid #d2e3d7;
+            border-radius: 6px;
+            font-size: 12px;
+            color: #333;
+        }
+
+        .radio-group label {
+            display: flex;
+            align-items: center;
+            gap: 4px;
+            font-weight: normal;
+            color: #333;
+            margin-bottom: 0;
+            cursor: pointer;
+        }
+
+        .calc-summary {
+            background: #f4f8f5;
+            padding: 8px 10px;
+            border-radius: 6px;
+            border: 1px solid #d2e3d7;
+            font-size: 12px;
+            display: flex;
+            flex-direction: column;
+            gap: 4px;
+        }
+
+        .calc-row {
+            display: flex;
+            justify-content: space-between;
+            color: #333;
+        }
+
+        .calc-row.highlight {
+            font-weight: bold;
+            color: #005a36;
+            border-top: 1px dashed #d2e3d7;
+            padding-top: 3px;
+            margin-top: 2px;
+        }
+        
+        .calc-row.change-due {
+            font-weight: bold;
+            color: #b8860b;
+        }
+
+        .preview-container {
+            width: 300px;
+            background: #fff;
+            border: 1px solid #ddd;
+            padding: 12px;
+            box-shadow: 0 2px 5px rgba(0,0,0,0.05);
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            border-radius: 8px;
+            height: fit-content;
+        }
+
+        /* Receipt adjusted for exact 3mm margins on all sides within 80mm width */
+        .receipt {
+            width: 74mm; 
+            padding: 3mm;
+            font-family: 'Courier New', Courier, monospace;
+            font-size: 11px;
+            color: #000;
+            background: #fff;
+            box-sizing: border-box;
+        }
+
+        .center { text-align: center; }
+        .bold { font-weight: bold; }
+        
+        .header {
+            margin-bottom: 6px;
+            border-bottom: 1px dashed #000;
+            padding-bottom: 4px;
+        }
+
+        .header h3 { margin: 0 0 2px 0; font-size: 11px; }
+        .header p { margin: 0; font-size: 9px; }
+
+        .details-table {
+            width: 100%;
+            border-collapse: collapse;
+            margin-bottom: 4px;
+        }
+
+        .details-table td {
+            padding: 1px 0;
+            vertical-align: top;
+            font-size: 10px;
+        }
+
+        .details-table td.label { width: 48%; text-align: left; }
+        .details-table td.separator { width: 4%; text-align: center; }
+        .details-table td.value { width: 48%; text-align: left; word-break: break-all; }
+
+        .amount-section {
+            border-top: 1px dashed #000;
+            border-bottom: 1px dashed #000;
+            margin: 4px 0;
+            padding: 4px 0;
+            text-align: center;
+        }
+
+        .amount-section .total-value { font-size: 14px; font-weight: bold; }
+
+        .footer {
+            text-align: center;
+            font-size: 9px;
+            margin-top: 6px;
+            border-top: 1px dashed #000;
+            padding-top: 4px;
+        }
+
+        .print-btn {
+            margin-top: 10px;
+            background-color: #005a36;
+            color: #fff;
+            border: none;
+            padding: 8px;
+            width: 100%;
+            font-size: 12px;
+            cursor: pointer;
+            border-radius: 4px;
+            font-weight: bold;
+            transition: background 0.3s;
+        }
+
+        .print-btn:hover { background-color: #004226; }
+
+        /* Print Media Rule: Forces 3mm physical margins on all sides during printing */
+        @media print {
+            body, html {
+                width: 80mm;
+                height: auto;
+                margin: 0 !important;
+                padding: 0 !important;
+                background: #fff !important;
+            }
+
+            body * {
+                visibility: hidden;
+            }
+
+            .receipt, .receipt * {
+                visibility: visible;
+            }
+
+            .receipt {
+                position: absolute;
+                left: 0;
+                top: 0;
+                width: 80mm;
+                margin: 0;
+                padding: 3mm !important;
+                box-sizing: border-box;
+            }
+
+            .no-print {
+                display: none !important;
+            }
+        }
+    </style>
+</head>
+<body>
+
+<div class="container">
+    <!-- Control & Upload Panel -->
+    <div class="control-panel no-print">
+        <h2>Bill & Auto-Fee Generator</h2>
+        
+        <div class="upload-box">
+            <label for="pdfFile" style="cursor: pointer; color: #005a36; font-weight: bold; font-size: 13px;">Upload Custom PDF Bill / Receipt</label>
+            <input type="file" id="pdfFile" accept="application/pdf" style="display: none;" onchange="handleFileUpload(event)">
+            <p style="font-size: 11px; margin: 3px 0 0 0; color: #666;">Auto-extracts all PDF fields</p>
+        </div>
+
+        <div class="form-row">
+            <div class="form-group">
+                <label>Company / Organization</label>
+                <input type="text" id="inputOrg" value="Uttar Haryana Bijli Vitran Nigam (UHBVN)" oninput="updateReceipt()">
+            </div>
+            <div class="form-group">
+                <label>Receipt Title</label>
+                <input type="text" id="inputTitle" value="Electricity Bill Payment Receipt" oninput="updateReceipt()">
+            </div>
+        </div>
+
+        <div class="form-row">
+            <div class="form-group">
+                <label>Account No / ID</label>
+                <input type="text" id="inputAccount" value="6072203000" oninput="updateReceipt()">
+            </div>
+            <div class="form-group">
+                <label>Consumer Name</label>
+                <input type="text" id="inputConsumer" value="LAXMI WO" oninput="updateReceipt()">
+            </div>
+        </div>
+
+        <div class="form-row">
+            <div class="form-group">
+                <label>Bill No</label>
+                <input type="text" id="inputBillNo" value="607227324073" oninput="updateReceipt()">
+            </div>
+            <div class="form-group">
+                <label>Bill Amount (₹)</label>
+                <input type="number" id="inputAmount" value="8184" min="1" oninput="updateReceipt()" onwheel="event.preventDefault()" onkeydown="if(event.key==='ArrowUp'||event.key==='ArrowDown')event.preventDefault()">
+            </div>
+        </div>
+
+        <div class="form-row">
+            <div class="form-group">
+                <label>OMT/CSC ID</label>
+                <input type="text" id="inputCscId" value="316521760018" oninput="updateReceipt()">
+            </div>
+            <div class="form-group">
+                <label>CSC Txn Ref</label>
+                <input type="text" id="inputCscRef" value="6251091926439866" oninput="updateReceipt()">
+            </div>
+        </div>
+
+        <!-- Discount & Adjustments Section -->
+        <div class="form-row">
+            <div class="form-group">
+                <label>Discount on Charges (- ₹)</label>
+                <input type="number" id="discountAmount" value="0" min="0" oninput="updateReceipt()" onwheel="event.preventDefault()" onkeydown="if(event.key==='ArrowUp'||event.key==='ArrowDown')event.preventDefault()">
+            </div>
+            <div class="form-group">
+                <label>Previous Payment Pending (+ ₹)</label>
+                <input type="number" id="prevPendingAmount" value="0" min="0" oninput="updateReceipt()" onwheel="event.preventDefault()" onkeydown="if(event.key==='ArrowUp'||event.key==='ArrowDown')event.preventDefault()">
+            </div>
+        </div>
+
+        <div class="form-row">
+            <div class="form-group">
+                <label>Payment Adjust in Next Bill (+ ₹)</label>
+                <input type="number" id="nextBillAdjustAmount" value="0" min="0" oninput="updateReceipt()" onwheel="event.preventDefault()" onkeydown="if(event.key==='ArrowUp'||event.key==='ArrowDown')event.preventDefault()">
+            </div>
+            <div class="form-group">
+                <label>Advance Payment from Prev Bill (- ₹)</label>
+                <input type="number" id="advPrevBillAmount" value="0" min="0" oninput="updateReceipt()" onwheel="event.preventDefault()" onkeydown="if(event.key==='ArrowUp'||event.key==='ArrowDown')event.preventDefault()">
+            </div>
+        </div>
+
+        <div class="form-row">
+            <div class="form-group">
+                <label>Charge Handling Mode</label>
+                <div class="radio-group">
+                    <label><input type="radio" name="chargeMode" id="paySeparately" value="separate" checked onchange="updateReceipt()"> Pay Separately</label>
+                    <label><input type="radio" name="chargeMode" id="cutFromOriginal" value="deduct" onchange="updateReceipt()"> Cut from Amount</label>
+                </div>
+            </div>
+            <div class="form-group">
+                <label>Cash Given by Customer (₹)</label>
+                <input type="number" id="inputCashGiven" placeholder="e.g. 8500" min="0" oninput="updateReceipt()" onwheel="event.preventDefault()" onkeydown="if(event.key==='ArrowUp'||event.key==='ArrowDown')event.preventDefault()">
+            </div>
+        </div>
+
+        <div class="form-row">
+            <div class="form-group">
+                <label>Transaction Date & Time</label>
+                <input type="text" id="inputDate" value="2026-09-08 09:19:06" oninput="updateReceipt()">
+            </div>
+            <div class="form-group">
+                <label>UHBVN Txn Ref. No</label>
+                <input type="text" id="inputRef" value="6251091923986" oninput="updateReceipt()">
+            </div>
+        </div>
+
+        <!-- Auto-Calculated Slab & Fee Summary Box -->
+        <div class="calc-summary">
+            <div class="calc-row">
+                <span>Transfer Slab Range:</span>
+                <span id="calcSlab" style="font-weight: bold; color: #b8860b;">-</span>
+            </div>
+            <div class="calc-row">
+                <span>Final Service Charge:</span>
+                <span id="calcFinalFee">₹ 0</span>
+            </div>
+            <div class="calc-row" id="calcPrevPendingRow" style="display: none;">
+                <span>Previous Payment Pending (+):</span>
+                <span id="calcPrevPending">₹ 0</span>
+            </div>
+            <div class="calc-row" id="calcNextAdjustRow" style="display: none;">
+                <span>Payment Adjust in Next Bill (+):</span>
+                <span id="calcNextAdjust">₹ 0</span>
+            </div>
+            <div class="calc-row" id="calcAdvPrevRow" style="display: none;">
+                <span>Advance from Prev Bill (-):</span>
+                <span id="calcAdvPrev">₹ 0</span>
+            </div>
+            <div class="calc-row highlight">
+                <span id="calcTotalLabel">Total Payable Amount:</span>
+                <span id="calcTotalAmount">₹ 0</span>
+            </div>
+            <div class="calc-row change-due" id="calcChangeRow" style="display: none;">
+                <span>Change to Return:</span>
+                <span id="calcChangeAmount">₹ 0</span>
+            </div>
+        </div>
+    </div>
+
+    <!-- Live Thermal Receipt Preview -->
+    <div class="preview-container">
+        <h3 class="no-print" style="margin-top:0; font-size: 13px; color: #005a36; text-align:center;">Thermal Receipt Preview</h3>
+        
+        <div class="receipt" id="receiptContent">
+            <div class="header center">
+                <div class="bold">CSC E-Governance Services India Limited</div>
+                <div style="font-size: 8px; margin-bottom: 2px;">Digital India Initiative</div>
+                <h3 id="rOrg">Uttar Haryana Bijli Vitran Nigam (UHBVN)</h3>
+                <p id="rTitle">Electricity Bill Payment Receipt</p>
+            </div>
+
+            <table class="details-table">
+                <tr>
+                    <td class="label">Account No.</td>
+                    <td class="separator">:</td>
+                    <td class="value bold" id="rAccount">6072203000</td>
+                </tr>
+                <tr>
+                    <td class="label">Consumer Name</td>
+                    <td class="separator">:</td>
+                    <td class="value" id="rConsumer">LAXMI WO</td>
+                </tr>
+                <tr>
+                    <td class="label">Bill No</td>
+                    <td class="separator">:</td>
+                    <td class="value" id="rBillNo">607227324073</td>
+                </tr>
+                <tr>
+                    <td class="label">Txn Date</td>
+                    <td class="separator">:</td>
+                    <td class="value" id="rDate">2026-09-08 09:19:06</td>
+                </tr>
+                <tr>
+                    <td class="label">UHBVN Ref. No</td>
+                    <td class="separator">:</td>
+                    <td class="value" id="rRef">6251091923986</td>
+                </tr>
+                <tr>
+                    <td class="label">OMT/CSC ID</td>
+                    <td class="separator">:</td>
+                    <td class="value" id="rCscId">316521760018</td>
+                </tr>
+                <tr>
+                    <td class="label">CSC Txn Ref</td>
+                    <td class="separator">:</td>
+                    <td class="value" id="rCscRef">6251091926439866</td>
+                </tr>
+                <tr>
+                    <td class="label">Bill Amount</td>
+                    <td class="separator">:</td>
+                    <td class="value" id="rBillAmount">₹ 8,184.00</td>
+                </tr>
+                <tr>
+                    <td class="label">Transfer Slab</td>
+                    <td class="separator">:</td>
+                    <td class="value" id="rSlab">-</td>
+                </tr>
+                <tr>
+                    <td class="label">Service Charge</td>
+                    <td class="separator">:</td>
+                    <td class="value" id="rServiceFee">₹ 0.00</td>
+                </tr>
+                <tr>
+                    <td class="label">Discount (-)</td>
+                    <td class="separator">:</td>
+                    <td class="value" id="rDiscount">₹ 0.00</td>
+                </tr>
+                <tr id="rPrevPendingRow" style="display: none;">
+                    <td class="label">Prev. Pending (+)</td>
+                    <td class="separator">:</td>
+                    <td class="value" id="rPrevPending">₹ 0.00</td>
+                </tr>
+                <tr id="rNextAdjustRow" style="display: none;">
+                    <td class="label">Next Bill Adj (+)</td>
+                    <td class="separator">:</td>
+                    <td class="value" id="rNextAdjust">₹ 0.00</td>
+                </tr>
+                <tr id="rAdvPrevRow" style="display: none;">
+                    <td class="label">Prev. Advance (-)</td>
+                    <td class="separator">:</td>
+                    <td class="value" id="rAdvPrev">₹ 0.00</td>
+                </tr>
+                <tr id="rCashGivenRow" style="display: none;">
+                    <td class="label">Cash Tendered</td>
+                    <td class="separator">:</td>
+                    <td class="value" id="rCashGiven">₹ 0.00</td>
+                </tr>
+                <tr id="rChangeRow" style="display: none;">
+                    <td class="label bold">Change Due</td>
+                    <td class="separator">:</td>
+                    <td class="value bold" id="rChange">₹ 0.00</td>
+                </tr>
+            </table>
+
+            <div class="amount-section">
+                <span id="rTotalLabel" style="font-size: 11px;">Total Amount:</span><br>
+                <span class="total-value" id="rAmount">₹ 8,184.00</span>
+            </div>
+
+            <div class="footer">
+                <p>PRINTED ON: <span id="rPrintTime">08-09-2026 09:19:11</span></p>
+                <p>Computer generated receipt.<br>Receipt validity subject to payment realization</p>
+            </div>
+        </div>
+
+        <button class="print-btn no-print" onclick="window.print()">Print 80mm Receipt</button>
+    </div>
+</div>
+
+<script>
+    // Set worker for PDF.js
+    pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
+
+    function updateReceipt() {
+        // Retrieve input values
+        const org = document.getElementById('inputOrg').value;
+        const title = document.getElementById('inputTitle').value;
+        const account = document.getElementById('inputAccount').value;
+        const consumer = document.getElementById('inputConsumer').value;
+        const billNo = document.getElementById('inputBillNo').value;
+        const val = parseFloat(document.getElementById('inputAmount').value) || 0;
+        const cscId = document.getElementById('inputCscId').value;
+        const cscRef = document.getElementById('inputCscRef').value;
+        
+        // Adjustments & Discounts
+        const discountInput = parseFloat(document.getElementById('discountAmount').value) || 0;
+        const prevPending = parseFloat(document.getElementById('prevPendingAmount').value) || 0;
+        const nextBillAdjust = parseFloat(document.getElementById('nextBillAdjustAmount').value) || 0;
+        const advPrevBill = parseFloat(document.getElementById('advPrevBillAmount').value) || 0;
+
+        const date = document.getElementById('inputDate').value;
+        const ref = document.getElementById('inputRef').value;
+        const cashGivenInput = document.getElementById('inputCashGiven').value;
+        const cashGiven = parseFloat(cashGivenInput);
+        const cutFromOriginal = document.getElementById('cutFromOriginal').checked;
+
+        // --- Fee Slab Calculation Logic ---
+        let baseFee = 0;
+        let lowerBound = 0;
+        let upperBound = 0;
+
+        if (val <= 5000) {
+            baseFee = Math.ceil(val / 1000) * 10;
+        } else if (val <= 20000) {
+            baseFee = Math.ceil(val / 1000) * 15;
+        } else {
+            baseFee = Math.ceil(val / 1000) * 20;
+        }
+
+        let constrainedVal = val;
+        if (val > 200000) {
+            constrainedVal = 200000;
+            baseFee = 4000;
+        }
+
+        if (constrainedVal > 0) {
+            lowerBound = Math.floor((constrainedVal - 1) / 1000) * 1000;
+            if (lowerBound === 0) lowerBound = 1;
+            else lowerBound += 1;
+            upperBound = Math.ceil(constrainedVal / 1000) * 1000;
+        }
+
+        let discount = discountInput;
+        let finalFee = baseFee - discount;
+        if (finalFee < 0) finalFee = 0;
+
+        // Net Adjustments (+ Previous Pending + Next Bill Adjust - Advance from Prev Bill)
+        const netAdjustments = prevPending + nextBillAdjust - advPrevBill;
+
+        let finalOutputAmount = 0;
+        if (cutFromOriginal) {
+            finalOutputAmount = constrainedVal + netAdjustments; 
+            document.getElementById('calcTotalLabel').innerText = "Total Paid by Sender:";
+            document.getElementById('rTotalLabel').innerText = "Total Amount Deducted:";
+        } else {
+            finalOutputAmount = constrainedVal + finalFee + netAdjustments; 
+            document.getElementById('calcTotalLabel').innerText = "Total Payable Amount:";
+            document.getElementById('rTotalLabel').innerText = "Total Payable Amount:";
+        }
+
+        if (finalOutputAmount < 0) finalOutputAmount = 0;
+
+        // --- Change Calculation Logic ---
+        let changeDue = 0;
+        const hasCashGiven = !isNaN(cashGiven) && cashGivenInput.trim() !== "";
+        if (hasCashGiven) {
+            changeDue = cashGiven - finalOutputAmount;
+        }
+
+        let slabString = val > 0 ? `${lowerBound.toLocaleString()} to ${upperBound.toLocaleString()}` : "-";
+
+        // Update control panel summary elements
+        document.getElementById('calcSlab').innerText = slabString;
+        document.getElementById('calcFinalFee').innerText = '₹ ' + finalFee.toLocaleString();
+        document.getElementById('calcTotalAmount').innerText = '₹ ' + finalOutputAmount.toLocaleString();
+
+        // Toggle Adjustment Rows in Summary
+        toggleSummaryRow('calcPrevPendingRow', 'calcPrevPending', prevPending, '+ ₹ ');
+        toggleSummaryRow('calcNextAdjustRow', 'calcNextAdjust', nextBillAdjust, '+ ₹ ');
+        toggleSummaryRow('calcAdvPrevRow', 'calcAdvPrev', advPrevBill, '- ₹ ');
+        
+        if (hasCashGiven) {
+            document.getElementById('calcChangeAmount').innerText = '₹ ' + changeDue.toLocaleString('en-IN', {minimumFractionDigits: 2});
+            document.getElementById('calcChangeRow').style.display = 'flex';
+        } else {
+            document.getElementById('calcChangeRow').style.display = 'none';
+        }
+
+        // Update thermal receipt preview elements
+        document.getElementById('rOrg').innerText = org;
+        document.getElementById('rTitle').innerText = title;
+        document.getElementById('rAccount').innerText = account;
+        document.getElementById('rConsumer').innerText = consumer;
+        document.getElementById('rBillNo').innerText = billNo;
+        document.getElementById('rDate').innerText = date;
+        document.getElementById('rRef').innerText = ref;
+        document.getElementById('rCscId').innerText = cscId;
+        document.getElementById('rCscRef').innerText = cscRef;
+        document.getElementById('rBillAmount').innerText = '₹ ' + val.toLocaleString('en-IN', {minimumFractionDigits: 2});
+        document.getElementById('rSlab').innerText = slabString;
+        document.getElementById('rServiceFee').innerText = '₹ ' + finalFee.toLocaleString('en-IN', {minimumFractionDigits: 2});
+        document.getElementById('rDiscount').innerText = '₹ ' + discount.toLocaleString('en-IN', {minimumFractionDigits: 2});
+
+        // Toggle Adjustment Rows on Receipt
+        toggleReceiptRow('rPrevPendingRow', 'rPrevPending', prevPending);
+        toggleReceiptRow('rNextAdjustRow', 'rNextAdjust', nextBillAdjust);
+        toggleReceiptRow('rAdvPrevRow', 'rAdvPrev', advPrevBill);
+
+        document.getElementById('rAmount').innerText = '₹ ' + finalOutputAmount.toLocaleString('en-IN', {minimumFractionDigits: 2});
+
+        if (hasCashGiven) {
+            document.getElementById('rCashGiven').innerText = '₹ ' + cashGiven.toLocaleString('en-IN', {minimumFractionDigits: 2});
+            document.getElementById('rChange').innerText = '₹ ' + changeDue.toLocaleString('en-IN', {minimumFractionDigits: 2});
+            document.getElementById('rCashGivenRow').style.display = 'table-row';
+            document.getElementById('rChangeRow').style.display = 'table-row';
+        } else {
+            document.getElementById('rCashGivenRow').style.display = 'none';
+            document.getElementById('rChangeRow').style.display = 'none';
+        }
+    }
+
+    function toggleSummaryRow(rowId, valId, amount, prefix) {
+        const row = document.getElementById(rowId);
+        if (amount > 0) {
+            document.getElementById(valId).innerText = prefix + amount.toLocaleString('en-IN', {minimumFractionDigits: 2});
+            row.style.display = 'flex';
+        } else {
+            row.style.display = 'none';
+        }
+    }
+
+    function toggleReceiptRow(rowId, valId, amount) {
+        const row = document.getElementById(rowId);
+        if (amount > 0) {
+            document.getElementById(valId).innerText = '₹ ' + amount.toLocaleString('en-IN', {minimumFractionDigits: 2});
+            row.style.display = 'table-row';
+        } else {
+            row.style.display = 'none';
+        }
+    }
+
+    // PDF Text Extraction & Auto-Population Parser matching exact document tokens
+    async function handleFileUpload(event) {
+        const file = event.target.files[0];
+        if (!file) return;
+
+        const reader = new FileReader();
+        reader.onload = async function() {
+            const typedarray = new Uint8Array(this.result);
+            try {
+                const pdf = await pdfjsLib.getDocument(typedarray).promise;
+                let fullText = "";
+                
+                for (let i = 1; i <= pdf.numPages; i++) {
+                    const page = await pdf.getPage(i);
+                    const textContent = await page.getTextContent();
+                    const textItems = textContent.items.map(item => item.str);
+                    fullText += textItems.join(" ") + "\n";
+                }
+
+                console.log("Extracted PDF Text:", fullText);
+
+                // Parsers mapped to exact PDF fields
+                const accMatch = fullText.match(/Account No\.?\s*[:|]?\s*([0-9]+)/i);
+                if (accMatch) document.getElementById('inputAccount').value = accMatch[1];
+
+                const consumerMatch = fullText.match(/Consumer Name\s*[:|]?\s*([A-Z\s]+?)(?=\s+(?:Total|UHBVN|OMT|Txn|Bill|$))/i);
+                if (consumerMatch) document.getElementById('inputConsumer').value = consumerMatch[1].trim();
+
+                const amountMatch = fullText.match(/Total Amount\s*[:|]?\s*([0-9,]+\.[0-9]{2})/i);
+                if (amountMatch) document.getElementById('inputAmount').value = amountMatch[1].replace(/,/g, '');
+
+                const billMatch = fullText.match(/Bill No\s*[:|]?\s*([0-9]+)/i);
+                if (billMatch) document.getElementById('inputBillNo').value = billMatch[1];
+
+                const refMatch = fullText.match(/UHBVN\s*(?:Ref\.?\s*No|Txn\s*Ref\.?)\s*[:|]?\s*([0-9]+)/i);
+                if (refMatch) document.getElementById('inputRef').value = refMatch[1];
+
+                const cscIdMatch = fullText.match(/OMT\/CSC\s*ID\s*[:|]?\s*([0-9]+)/i);
+                if (cscIdMatch) document.getElementById('inputCscId').value = cscIdMatch[1];
+
+                const cscRefMatch = fullText.match(/CSC\s*Txn\s*Ref\s*[:|]?\s*([0-9]+)/i);
+                if (cscRefMatch) document.getElementById('inputCscRef').value = cscRefMatch[1];
+
+                const dateMatch = fullText.match(/Txn\s*Date\s*[:|]?\s*([0-9]{4}-[0-9]{2}-[0-9]{2}\s+[0-9]{2}:[0-9]{2}:[0-9]{2})/i);
+                if (dateMatch) document.getElementById('inputDate').value = dateMatch[1];
+
+                updateReceipt();
+                alert("All PDF details extracted and auto-populated successfully!");
+
+            } catch (error) {
+                console.error("Error parsing PDF:", error);
+                alert("Failed to parse PDF file text contents.");
+            }
+        };
+        reader.readAsArrayBuffer(file);
+    }
+
+    // Initialize timestamp on load
+    const now = new Date();
+    const pad = (n) => String(n).padStart(2, '0');
+    const timestamp = `${pad(now.getDate())}-${pad(now.getMonth()+1)}-${now.getFullYear()} ${pad(now.getHours())}:${pad(now.getMinutes())}:${pad(now.getSeconds())}`;
+    document.getElementById('rPrintTime').innerText = timestamp;
+
+    // Run initial calculation
+    updateReceipt();
+</script>
+
+</body>
+</html>
